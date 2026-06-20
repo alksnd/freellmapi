@@ -8,10 +8,13 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { PageHeader } from '@/components/page-header'
-import type { ApiKey, Platform } from '../../../shared/types'
+import type { ApiKey, Platform, PreviewKey, PreviewResponse, ImportSelectedResponse } from '../../../shared/types'
 import { Pencil, ExternalLink, Globe } from 'lucide-react'
 import { formatSqliteUtcToLocalTime } from '@/lib/utils'
 import { useI18n } from '@/i18n'
+import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
+import { ImportPreviewTable } from '@/components/import-preview-table'
+import type { ImportKey } from '@/components/import-preview-table'
 
 // Small "Get API key" external link shown next to a provider (#137).
 function GetKeyLink({ url }: { url: string }) {
@@ -388,6 +391,50 @@ export default function KeysPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null)
   const editInputRef = useRef<HTMLInputElement>(null)
 
+  // Modal state
+  const [importOpen, setImportOpen] = useState(false)
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [previewResult, setPreviewResult] = useState<PreviewKey[] | null>(null)
+  const [step, setStep] = useState<'upload' | 'preview' | 'results'>('upload')
+  const [selectedImportKeys, setSelectedImportKeys] = useState<ImportKey[]>([])
+  const [importResult, setImportResult] = useState<ImportSelectedResponse | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
+
+  const previewMutation = useMutation({
+    mutationFn: async (files: File[]) => {
+      const formData = new FormData()
+      files.forEach(f => formData.append('files', f))
+      return apiFetch<PreviewResponse>('/api/keys/preview', {
+        method: 'POST',
+        body: formData,
+      })
+    },
+    onSuccess: (data) => {
+      setPreviewResult(data.keys)
+      setStep('preview')
+    },
+    onError: (error) => {
+      setImportError((error as Error).message)
+    },
+  })
+
+  const importSelectedMutation = useMutation({
+    mutationFn: async (keys: ImportKey[]) =>
+      apiFetch<ImportSelectedResponse>('/api/keys/import-selected', {
+        method: 'POST',
+        body: JSON.stringify({ keys }),
+      }),
+    onSuccess: (data) => {
+      setImportResult(data)
+      setStep('results')
+      queryClient.invalidateQueries({ queryKey: ['keys'] })
+      queryClient.invalidateQueries({ queryKey: ['health'] })
+    },
+    onError: (error) => {
+      setImportError((error as Error).message)
+    },
+  })
+
   const { data: keys = [], isLoading } = useQuery<ApiKey[]>({
     queryKey: ['keys'],
     queryFn: () => apiFetch('/api/keys'),
@@ -525,35 +572,50 @@ export default function KeysPage() {
   })).filter(p => p.keys.length > 0)
 
   return (
-    <div>
-      <PageHeader
-        title={t('keys.pageTitle')}
-        description={t('keys.pageDescription')}
-        actions={
-          keys.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => checkAll.mutate()} disabled={checkAll.isPending}>
-              {checkAll.isPending ? t('keys.checking') : t('keys.checkAll')}
-            </Button>
-          )
-        }
-      />
+    <DialogRoot open={importOpen} onOpenChange={setImportOpen}>
+      <div>
+        <PageHeader
+          title="Keys"
+          description="Provider credentials and the unified API key your apps connect with."
+          actions={
+            <div className="flex items-center gap-2">
+              {keys.length > 0 && (
+                <Button variant="outline" size="sm" onClick={() => checkAll.mutate()} disabled={checkAll.isPending}>
+                  {checkAll.isPending ? 'Checking…' : 'Check all'}
+                </Button>
+              )}
+              <Button size="sm" onClick={() => { setImportOpen(true); setStep('upload'); setSelectedFiles([]); setPreviewResult(null); setSelectedImportKeys([]); setImportResult(null); setImportError(null); }}>
+                Import keys
+              </Button>
+            </div>
+          }
+        />
+>>>>>>> feat/key-import
 
       <div className="space-y-8">
         <UnifiedKeySection />
 
-        <ProxySettingsSection />
+
 
         <section>
-          <h2 className="text-sm font-medium mb-3">{t('keys.addProvider')}</h2>
-          <form onSubmit={handleSubmit} className="flex flex-wrap gap-3 rounded-3xl border p-4 bg-card">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-medium">Add a provider key</h2>
+            <div className="flex items-center gap-2">           
+              <Button variant="outline" size="xs" onClick={() => setImportOpen(true)}>
+                Batch Import
+              </Button>
+            </div>
+          </div>
+          <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-3 rounded-lg border p-4 bg-card">
             <div className="space-y-1.5">
-              <Label className="text-xs">{t('keys.platform')}</Label>
-              <Select value={platform} onValueChange={(v) => setPlatform(v as Platform)}>
+              <Label className="text-xs">Platform</Label>
+              <Select value={platform} onValueChange={(v) => setPlatform(v as Platform)} aria-label="Platform">
+>>>>>>> feat/key-import
                 <SelectTrigger className="w-[220px]">
                   <SelectValue placeholder={t('keys.selectPlatform')} />
                 </SelectTrigger>
                 <SelectContent>
-                  {PLATFORMS.map(p => (
+                  {PLATFORMS.slice().sort((a,b)=>a.label.localeCompare(b.label)).map(p => (
                     <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
                   ))}
                 </SelectContent>
@@ -723,5 +785,125 @@ export default function KeysPage() {
         </section>
       </div>
     </div>
+
+      <DialogPortal>
+        <DialogOverlay />
+        <DialogContent className="sm:max-w-[800px]">
+          <DialogHeader>
+            <DialogTitle>
+              {step === 'upload' && 'Import API Keys'}
+              {step === 'preview' && 'Review imported keys'}
+              {step === 'results' && 'Import results'}
+            </DialogTitle>
+            <DialogDescription>
+              {step === 'upload' && 'Upload .env, .json, .md, .txt, or .jsonc files'}
+              {step === 'preview' && 'Check which keys to import, edit platforms and values'}
+              {step === 'results' && importResult && `Imported ${importResult.imported} of ${importResult.total} key(s)`}
+            </DialogDescription>
+          </DialogHeader>
+
+          {step === 'upload' && (
+            <div className="space-y-4">
+
+              {/* ── Download example files ─────────────────────────────── */}
+              <div className="rounded-lg border border-dashed p-4">
+                <p className="text-xs text-muted-foreground mb-2">
+                  Need a template? Download an example file with the expected format:
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => {
+                      const blob = new Blob([EXAMPLE_DOTENV], { type: 'text/plain' })
+                      const url = URL.createObjectURL(blob)
+                      const a = document.createElement('a')
+                      a.href = url; a.download = 'example.env'
+                      a.click()
+                      URL.revokeObjectURL(url)
+                    }}
+                  >
+                    Download .env example
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => {
+                      const blob = new Blob([EXAMPLE_AUTH_JSON], { type: 'application/json' })
+                      const url = URL.createObjectURL(blob)
+                      const a = document.createElement('a')
+                      a.href = url; a.download = 'auth.json'
+                      a.click()
+                      URL.revokeObjectURL(url)
+                    }}
+                  >
+                    Download auth.json example
+                  </Button>
+                </div>
+              </div>
+
+              <Input
+                type="file"
+                multiple
+                accept=".env,.json,.md,.txt,.jsonc"
+                onChange={(e) => setSelectedFiles(Array.from(e.target.files || []))}
+                className="file:mr-3 file:rounded-md file:border file:border-input file:bg-muted file:px-3 file:py-1.5 file:text-xs file:font-medium"
+              />
+              {importError && <p className="text-xs text-destructive">{importError}</p>}
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setImportOpen(false)}>Cancel</Button>
+                <Button
+                  onClick={() => { setImportError(null); previewMutation.mutate(selectedFiles); }}
+                  disabled={selectedFiles.length === 0 || previewMutation.isPending}
+                >
+                  {previewMutation.isPending ? 'Parsing…' : 'Preview'}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {step === 'preview' && previewResult && (
+            <div className="max-h-[70vh] overflow-y-auto space-y-4 pr-1">
+              <ImportPreviewTable
+                keys={previewResult}
+                onSelectionChange={setSelectedImportKeys}
+              />
+              {importError && <p className="text-xs text-destructive">{importError}</p>}
+              <div className="flex justify-end gap-2 sticky bottom-0 bg-background pt-2 pb-1">
+                <Button variant="outline" onClick={() => setStep('upload')}>Back</Button>
+                <Button
+                  onClick={() => {
+                    setImportError(null)
+                    importSelectedMutation.mutate(selectedImportKeys)
+                  }}
+                  disabled={selectedImportKeys.length === 0 || importSelectedMutation.isPending}
+                >
+                  {importSelectedMutation.isPending ? 'Importing…' : 'Import selected'}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {step === 'results' && importResult && (
+            <div className="space-y-4">
+              <p className="text-sm">Successfully imported {importResult.imported} key(s)</p>
+              {importResult.errors.length > 0 && (
+                <div className="rounded-md border border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-950/30 px-3 py-2">
+                  <p className="text-xs font-medium text-red-700 dark:text-red-400">Errors</p>
+                  {importResult.errors.map((e, i) => (
+                    <p key={i} className="text-xs text-red-600 dark:text-red-500 mt-0.5 font-mono">{e.key}: {e.error}</p>
+                  ))}
+                </div>
+              )}
+              <div className="flex justify-end">
+                <Button onClick={() => { setImportOpen(false); setPreviewResult(null); setImportResult(null); }}>Done</Button>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter />
+        </DialogContent>
+      </DialogPortal>
+    </DialogRoot>
   )
 }

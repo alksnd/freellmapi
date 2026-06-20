@@ -17,16 +17,19 @@ export const UNAUTHORIZED_EVENT = 'freellmapi:unauthorized';
 
 export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const token = getToken();
+  const { headers: optHeaders, ...rest } = options ?? {};
+  const isFormData = rest.body instanceof FormData;
   const res = await fetch(`${BASE}${path}`, {
     // `...options` first so an explicit method/body/signal applies, but headers
     // are merged last — otherwise an options.headers would clobber the
     // Content-Type and Authorization we set here.
     ...options,
     headers: {
-      'Content-Type': 'application/json',
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options?.headers,
+      ...Object.fromEntries(new Headers(optHeaders).entries()),
     },
+    ...rest,
   });
   if (res.status === 401) {
     // Session missing/expired — drop the token and let the AuthGate re-render.
